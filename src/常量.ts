@@ -7,6 +7,7 @@ export const 数据库名称 = "shantie-v3";
 export const 数据库版本 = 1;
 export const 管理页参数 = "shantie-manager";
 export const 通信频道名 = "shantie-v3-events";
+export const API密钥存储键 = "shantie-v3-openai-api-key";
 
 export const 默认设置: 设置 = {
   blockPosting: false,
@@ -29,4 +30,22 @@ export const 默认设置: 设置 = {
   remoteRetryCount: 2,
   remoteDelayMs: 1_000,
   remoteTimeoutMs: 30_000,
+  remoteMode: "OpenAI",
+  remoteConcurrency: 1,
+  reviewCriteria: "",
+  editInstruction: "",
+  editReason: "",
+  openaiBaseUrl: "https://api.openai.com/v1",
+  openaiModel: "",
+  openaiApi: "chat",
+  openaiResponseFormat: "json_schema",
+  openaiTemperature: "",
+  openaiExtraHeaders: "",
+  openaiExtraBody: "",
+  openaiMaxChars: 20_000,
+  llmGenerateEdits: true,
+  llmOverwritePlans: false,
+  exportScope: "待定",
+  exportLimit: 0,
+  exportFetchFull: true,
 };

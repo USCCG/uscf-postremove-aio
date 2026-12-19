@@ -116,6 +116,8 @@ async function 解析并记录发帖响应(文本Promise: Promise<string>): Prom
       status: "待定",
       source: "发帖监听",
       lastError: "",
+      // 发帖响应带有完整 raw，可直接用于导出和编辑计划。
+      fullFetchedAt: typeof 帖子?.raw === "string" ? Date.now() : undefined,
     });
     await 写日志(用户名, `新帖子 ${id} 已自动追加到待定队列。`);
   } catch (错误) {

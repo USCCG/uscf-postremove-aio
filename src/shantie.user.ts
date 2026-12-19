@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         USCardForum 帖子管理器
 // @namespace    https://www.uscardforum.com/
-// @version      1.0.6
-// @description  统一获取、沉浸审核、批量编辑、删除、发帖拦截与新帖记录
+// @version      1.1.0
+// @description  统一获取、沉浸审核、LLM/Agent 辅助审核、批量编辑、删除、发帖拦截与新帖记录
 // @author       Codex
 // @match        *://www.uscardforum.com/*
 // @match        *://uscardforum.com/*
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      *
 // @inject-into  page
 // @sandbox      raw

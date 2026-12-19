@@ -1,9 +1,20 @@
+import { 计划有内容 } from "./决定";
 import { 读取设置 } from "./设置";
 import { 写日志, 更新帖子内容, 更新帖子状态, 读取帖子 } from "./存储";
-import type { 完整帖子JSON, 完整话题JSON, 编辑预览, 帖子记录 } from "./类型";
+import { 获取帖子JSON, 获取话题JSON, 话题编号, 论坛限流错误 } from "./论坛接口";
+import type { 完整帖子JSON, 完整话题JSON, 编辑计划, 编辑预览, 帖子记录 } from "./类型";
 import { 等待 } from "./工具";
 
-type 文本转换器<T> = (orig_full_json: T) => string | Promise<string>;
+/** 编辑脚本的第二个参数。record 是本地记录的副本，修改它不会影响数据库。 */
+export interface 脚本上下文 {
+  record: 帖子记录;
+  plan: 编辑计划 | null;
+  topic: 完整话题JSON | null;
+  is_topic: boolean;
+}
+
+/** 返回字符串表示新内容；返回 null 表示保持原样。 */
+type 文本转换器<T> = (orig_full_json: T, ctx: 脚本上下文) => string | null | Promise<string | null>;
 
 export interface 编辑脚本组 {
   正文脚本: string;
@@ -47,7 +58,7 @@ export class 编辑器 {
           await 等待(读取设置().editDelayMs, 信号);
         } catch (错误) {
           if (信号.aborted || (错误 instanceof DOMException && 错误.name === "AbortError")) throw 错误;
-          if (错误 instanceof 限流错误) {
+          if (错误 instanceof 论坛限流错误) {
             this.更新状态(`编辑遇到限流，${Math.ceil(错误.waitMs / 1000)} 秒后自动继续……`);
             await 等待(错误.waitMs, 信号);
           } else {
@@ -85,7 +96,7 @@ export class 编辑器 {
     let cooked: string | undefined;
 
     if (正文有变化) {
-      const 结果 = await 提交正文编辑(帖子, 预览, 信号);
+      const 结果 = await 提交正文编辑(帖子, 预览, 读取设置().editReason, 信号);
       检查请求结果(结果);
       cooked = typeof 结果.post?.cooked === "string" ? 结果.post.cooked : undefined;
       await 更新帖子内容(this.用户名, 帖子.id, { raw: 预览.新文, cooked, status: "待编辑" });
@@ -107,11 +118,14 @@ export class 编辑器 {
       cooked,
       topicTitle: 预览.新标题,
       status: "已编辑",
+      清除计划: true,
     });
-    const 变化 = [正文有变化 ? "正文" : "", 标题有变化 ? "标题" : ""].filter(Boolean).join("和");
+    const 变化 = [正文有变化 ? `正文（${预览.正文来源}）` : "", 标题有变化 ? `标题（${预览.标题来源 ?? "脚本"}）` : ""]
+      .filter(Boolean)
+      .join("和");
     await 写日志(
       this.用户名,
-      变化 ? `帖子 ${帖子.id} 的${变化}编辑成功。` : `帖子 ${帖子.id} 的脚本结果与原内容相同，未发送编辑请求。`,
+      变化 ? `帖子 ${帖子.id} 的${变化}编辑成功。` : `帖子 ${帖子.id} 的编辑结果与原内容相同，未发送编辑请求。`,
     );
   }
 }
@@ -134,7 +148,7 @@ export function 编译编辑脚本<T extends Record<string, unknown>>(脚本文�
   } catch (错误) {
     throw new Error(`${用途}脚本语法错误：${错误 instanceof Error ? 错误.message : String(错误)}`, { cause: 错误 });
   }
-  if (typeof 候选 !== "function") throw new Error(`${用途}脚本必须是一个接收完整 JSON 并返回字符串的函数。`);
+  if (typeof 候选 !== "function") throw new Error(`${用途}脚本必须是一个接收完整 JSON、返回字符串或 null 的函数。`);
   return 候选 as 文本转换器<T>;
 }
 
@@ -144,50 +158,73 @@ async function 生成编辑预览(
   标题转换器: 文本转换器<完整话题JSON>,
   信号?: AbortSignal,
 ): Promise<编辑预览> {
-  const 完整数据 = await 获取JSON<完整帖子JSON>(`/posts/${帖子.id}`, 信号, `帖子 ${帖子.id}`);
+  const 完整数据 = await 获取帖子JSON(帖子.id, 信号);
   const 原文 = typeof 完整数据.raw === "string" ? 完整数据.raw : "";
-  const 新文 = await 运行转换器(正文转换器, 完整数据, "正文");
+  const 计划 = 计划有内容(帖子.editPlan) ? 帖子.editPlan : undefined;
   const 是话题 = 帖子.recordType === "话题" || Number(完整数据.post_number) === 1;
-  if (!是话题) return { 帖子, 完整数据, 原文, 新文 };
+  let 完整话题数据: 完整话题JSON | undefined;
+  if (是话题) {
+    const topicId = 话题编号(完整数据, 帖子.topicId);
+    if (!topicId) throw new Error(`话题首帖 ${帖子.id} 缺少 topic_id。`);
+    完整话题数据 = await 获取话题JSON(topicId, 信号);
+  }
+  const 上下文 = (): 脚本上下文 => ({
+    record: structuredClone(帖子),
+    plan: 计划 ? structuredClone(计划) : null,
+    topic: 完整话题数据 ? structuredClone(完整话题数据) : null,
+    is_topic: 是话题,
+  });
 
-  const topicId = Number(完整数据.topic_id || 帖子.topicId);
-  if (!Number.isSafeInteger(topicId) || topicId <= 0) throw new Error(`话题首帖 ${帖子.id} 缺少 topic_id。`);
-  const 完整话题数据 = await 获取JSON<完整话题JSON>(`/t/${topicId}.json`, 信号, `话题 ${topicId}`);
+  let 新文: string;
+  let 正文来源: 编辑预览["正文来源"];
+  if (计划?.raw !== undefined) {
+    // 计划是基于某个版本的正文写的；论坛上的正文变了就不能直接覆盖。
+    if (计划.baseRaw !== undefined && 计划.baseRaw !== 原文)
+      throw new Error("论坛上的正文在生成编辑计划后已被修改；为避免覆盖，已拒绝执行。请重新生成或手动更新计划。");
+    新文 = 计划.raw;
+    正文来源 = "计划";
+  } else {
+    新文 = await 运行转换器(正文转换器, 完整数据, 上下文(), "正文", 原文);
+    正文来源 = "脚本";
+  }
+  if (!是话题 || !完整话题数据) return { 帖子, 完整数据, 原文, 新文, 正文来源 };
+
   const 原标题 = String(完整话题数据.title ?? 帖子.topicTitle ?? "");
-  const 新标题 = await 运行转换器(标题转换器, 完整话题数据, "标题");
-  return { 帖子, 完整数据, 原文, 新文, 完整话题数据, 原标题, 新标题 };
+  let 新标题: string;
+  let 标题来源: 编辑预览["正文来源"];
+  if (计划?.title !== undefined) {
+    if (计划.baseTitle !== undefined && 计划.baseTitle !== 原标题)
+      throw new Error("论坛上的话题标题在生成编辑计划后已被修改；为避免覆盖，已拒绝执行。");
+    新标题 = 计划.title;
+    标题来源 = "计划";
+  } else {
+    新标题 = await 运行转换器(标题转换器, 完整话题数据, 上下文(), "标题", 原标题);
+    标题来源 = "脚本";
+  }
+  return { 帖子, 完整数据, 原文, 新文, 正文来源, 完整话题数据, 原标题, 新标题, 标题来源 };
 }
 
-async function 运行转换器<T>(转换器: 文本转换器<T>, 数据: T, 用途: string): Promise<string> {
-  const 结果 = await 转换器(数据);
-  if (typeof 结果 !== "string") throw new Error(`${用途}脚本必须返回字符串，当前返回 ${typeof 结果}。`);
+async function 运行转换器<T>(
+  转换器: 文本转换器<T>,
+  数据: T,
+  上下文: 脚本上下文,
+  用途: string,
+  原值: string,
+): Promise<string> {
+  // 脚本可能修改传入对象；传副本可保证“原文”和后续提交字段不受影响。
+  const 结果 = await 转换器(structuredClone(数据), 上下文);
+  if (结果 === null) return 原值;
+  if (结果 === undefined) throw new Error(`${用途}脚本没有返回值；需要保持原样时请返回 null 或原文。`);
+  if (typeof 结果 !== "string") throw new Error(`${用途}脚本必须返回字符串或 null，当前返回 ${typeof 结果}。`);
   if (!结果.trim()) throw new Error(`${用途}脚本返回了空字符串；为避免误清空内容，已拒绝执行。`);
   return 结果;
 }
 
-async function 获取JSON<T extends Record<string, unknown>>(
-  路径: string,
-  信号: AbortSignal | undefined,
-  名称: string,
-): Promise<T> {
-  const 响应 = await fetch(路径, {
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
-    signal: 信号,
-  });
-  if (!响应.ok) {
-    const 结果 = await 解析请求结果(响应);
-    if (结果.status === 429) throw new 限流错误(结果.waitMs ?? 300_000);
-    throw new Error(`获取${名称}完整内容失败：${结果.message}`);
-  }
-  return (await 响应.json()) as T;
-}
-
-async function 提交正文编辑(帖子: 帖子记录, 预览: 编辑预览, 信号: AbortSignal): Promise<请求结果> {
-  const topicId = Number(预览.完整数据.topic_id || 帖子.topicId);
-  if (!Number.isSafeInteger(topicId) || topicId <= 0) throw new Error(`帖子 ${帖子.id} 缺少 topic_id。`);
+async function 提交正文编辑(帖子: 帖子记录, 预览: 编辑预览, 编辑原因: string, 信号: AbortSignal): Promise<请求结果> {
+  const topicId = 话题编号(预览.完整数据, 帖子.topicId);
+  if (!topicId) throw new Error(`帖子 ${帖子.id} 缺少 topic_id。`);
   const body = new URLSearchParams();
-  body.set("post[edit_reason]", "");
+  body.set("post[edit_reason]", 编辑原因.trim());
   body.set("post[raw]", 预览.新文);
   body.set("post[topic_id]", String(topicId));
   // 依照实测 HAR：该字段为空字符串；不要再发送旧版本使用的 original=0。
@@ -266,12 +303,6 @@ async function 解析请求结果(响应: Response): Promise<请求结果> {
 }
 
 function 检查请求结果(结果: 请求结果): void {
-  if (结果.status === 429) throw new 限流错误(结果.waitMs ?? 300_000);
+  if (结果.status === 429) throw new 论坛限流错误(结果.waitMs ?? 300_000);
   if (!结果.ok) throw new Error(结果.message);
-}
-
-class 限流错误 extends Error {
-  constructor(readonly waitMs: number) {
-    super("请求限流");
-  }
 }

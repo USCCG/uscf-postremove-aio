@@ -6,6 +6,34 @@ export type 同步类型 = 帖子种类 | "全部";
 export type 同步目标 = "待定" | "重新待定" | "待编辑";
 export type 审核顺序 = "从新到旧" | "从旧到新";
 export type 远程审核失败策略 = "停止" | "跳过" | "重试后停止" | "重试后跳过";
+export type 远程审核模式 = "OpenAI" | "自定义";
+export type OpenAI接口类型 = "chat" | "responses";
+export type OpenAI输出格式 = "json_schema" | "json_object" | "none";
+export type 导出范围 = "待定" | "待编辑" | "待定和待编辑";
+export type 决定动作 = "delete" | "edit" | "keep" | "ignore";
+export type 决定来源 = "Agent" | "LLM" | "远程" | "手动";
+
+/** 逐帖编辑计划：执行批量编辑时优先于编辑脚本。 */
+export interface 编辑计划 {
+  raw?: string;
+  title?: string;
+  /** 生成计划时看到的论坛正文；执行前会与当前正文比对，避免覆盖之后的修改。 */
+  baseRaw?: string;
+  baseTitle?: string;
+  source: 决定来源;
+  createdAt: number;
+}
+
+/** Agent 导入、LLM 和远程 endpoint 共用的单帖决定。 */
+export interface 帖子决定 {
+  id: number;
+  action: 决定动作;
+  reason?: string;
+  newRaw?: string;
+  newTitle?: string;
+  baseRaw?: string;
+  baseTitle?: string;
+}
 
 export interface 帖子记录 {
   key: string;
@@ -27,6 +55,13 @@ export interface 帖子记录 {
   source: 帖子来源;
   lastError: string;
   updatedAt: number;
+  replyToPostNumber?: number | null;
+  /** raw 来自 GET /posts/:id 的完整正文时记录获取时间；同步得到的摘要没有这个字段。 */
+  fullFetchedAt?: number;
+  /** 最近一次自动或 Agent 决定的理由。 */
+  note?: string;
+  noteSource?: 决定来源;
+  editPlan?: 编辑计划;
 }
 
 export type 新帖子记录 = Omit<帖子记录, "key" | "updatedAt">;
@@ -61,6 +96,24 @@ export interface 设置 {
   remoteRetryCount: number;
   remoteDelayMs: number;
   remoteTimeoutMs: number;
+  remoteMode: 远程审核模式;
+  remoteConcurrency: number;
+  reviewCriteria: string;
+  editInstruction: string;
+  editReason: string;
+  openaiBaseUrl: string;
+  openaiModel: string;
+  openaiApi: OpenAI接口类型;
+  openaiResponseFormat: OpenAI输出格式;
+  openaiTemperature: string;
+  openaiExtraHeaders: string;
+  openaiExtraBody: string;
+  openaiMaxChars: number;
+  llmGenerateEdits: boolean;
+  llmOverwritePlans: boolean;
+  exportScope: 导出范围;
+  exportLimit: number;
+  exportFetchFull: boolean;
 }
 
 export interface 用户动态 {
@@ -114,6 +167,8 @@ export type 完整帖子JSON = Record<string, unknown> & {
   topic_slug?: string;
   post_number?: number;
   reply_to_post_number?: number | null;
+  topic_title?: string;
+  updated_at?: string;
 };
 
 export type 完整话题JSON = Record<string, unknown> & {
@@ -124,12 +179,16 @@ export type 完整话题JSON = Record<string, unknown> & {
   tags?: unknown[];
 };
 
+export type 内容来源 = "计划" | "脚本";
+
 export interface 编辑预览 {
   帖子: 帖子记录;
   完整数据: 完整帖子JSON;
   原文: string;
   新文: string;
+  正文来源: 内容来源;
   完整话题数据?: 完整话题JSON;
   原标题?: string;
   新标题?: string;
+  标题来源?: 内容来源;
 }

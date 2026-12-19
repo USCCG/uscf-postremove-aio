@@ -1,5 +1,5 @@
 import { 数据库名称, 数据库版本, 通信频道名 } from "./常量";
-import type { 新帖子记录, 日志记录, 帖子记录, 帖子状态 } from "./类型";
+import type { 完整帖子JSON, 新帖子记录, 日志记录, 帖子记录, 帖子状态 } from "./类型";
 import { 帖子键 } from "./工具";
 
 const 帖子表 = "posts";
@@ -27,15 +27,7 @@ export async function 保存帖子(新记录: 新帖子记录, 保留已有决�
   const key = 帖子键(新记录.ownerUsername, 新记录.id);
   const 读事务 = db.transaction(帖子表, "readonly");
   const 旧记录 = (await 请求转Promise(读事务.objectStore(帖子表).get(key))) as 帖子记录 | undefined;
-  // 重新同步时保留人工做过的删除/保留决定。
-  const 记录: 帖子记录 = {
-    ...旧记录,
-    ...新记录,
-    key,
-    status: 保留已有决定 ? (旧记录?.status ?? 新记录.status) : 新记录.status,
-    lastError: 保留已有决定 ? (旧记录?.lastError ?? 新记录.lastError) : 新记录.lastError,
-    updatedAt: Date.now(),
-  };
+  const 记录 = 合并记录(旧记录, 新记录, key, 保留已有决定);
   const 写事务 = db.transaction(帖子表, "readwrite");
   写事务.objectStore(帖子表).put(记录);
   await 事务完成(写事务);
@@ -57,19 +49,80 @@ export async function 批量保存帖子(记录列表: 新帖子记录[], 保留
   const 写表 = 写事务.objectStore(帖子表);
   for (const [索引, 新记录] of 记录列表.entries()) {
     const key = 帖子键(新记录.ownerUsername, 新记录.id);
-    const 旧记录 = 旧记录列表[索引];
-    写表.put({
-      ...旧记录,
-      ...新记录,
-      key,
-      status: 保留已有决定 ? (旧记录?.status ?? 新记录.status) : 新记录.status,
-      lastError: 保留已有决定 ? (旧记录?.lastError ?? 新记录.lastError) : 新记录.lastError,
-      updatedAt: Date.now(),
-    });
+    写表.put(合并记录(旧记录列表[索引], 新记录, key, 保留已有决定));
   }
   await 事务完成(写事务);
   通知数据变化();
   return 记录列表.length;
+}
+
+function 合并记录(旧记录: 帖子记录 | undefined, 新记录: 新帖子记录, key: string, 保留已有决定: boolean): 帖子记录 {
+  // 同步接口只给摘要；已经获取过完整正文时不能用摘要覆盖，否则导出和编辑计划会基于残缺内容。
+  const 保留完整正文 = Boolean(旧记录?.fullFetchedAt && !新记录.fullFetchedAt);
+  return {
+    ...旧记录,
+    ...新记录,
+    key,
+    raw: 保留完整正文 ? 旧记录!.raw : 新记录.raw,
+    cooked: 保留完整正文 ? 旧记录!.cooked : 新记录.cooked,
+    fullFetchedAt: 新记录.fullFetchedAt ?? 旧记录?.fullFetchedAt,
+    // 重新同步时保留人工做过的删除/保留决定。
+    status: 保留已有决定 ? (旧记录?.status ?? 新记录.status) : 新记录.status,
+    lastError: 保留已有决定 ? (旧记录?.lastError ?? 新记录.lastError) : 新记录.lastError,
+    updatedAt: Date.now(),
+  };
+}
+
+export async function 读取单个帖子(用户名: string, id: number): Promise<帖子记录 | undefined> {
+  const db = await 获取数据库();
+  const 表 = db.transaction(帖子表, "readonly").objectStore(帖子表);
+  return (await 请求转Promise(表.get(帖子键(用户名, id)))) as 帖子记录 | undefined;
+}
+
+/**
+ * 逐条修改已有记录。修改函数返回 null 表示跳过该条；返回修改后的记录数量。
+ * 修改函数必须是同步的纯函数：读写分两次事务，与其他写入函数保持一致。
+ */
+export async function 修改帖子(
+  用户名: string,
+  ids: number[],
+  修改: (记录: 帖子记录) => 帖子记录 | null,
+): Promise<number> {
+  if (!ids.length) return 0;
+  const db = await 获取数据库();
+  const 读表 = db.transaction(帖子表, "readonly").objectStore(帖子表);
+  const 记录列表 = await Promise.all(
+    ids.map((id) => 请求转Promise(读表.get(帖子键(用户名, id))) as Promise<帖子记录 | undefined>),
+  );
+  const 新记录列表 = 记录列表.flatMap((记录) => {
+    if (!记录) return [];
+    const 结果 = 修改({ ...记录 });
+    return 结果 ? [{ ...结果, key: 记录.key, updatedAt: Date.now() }] : [];
+  });
+  if (!新记录列表.length) return 0;
+  const 写事务 = db.transaction(帖子表, "readwrite");
+  const 写表 = 写事务.objectStore(帖子表);
+  for (const 记录 of 新记录列表) 写表.put(记录);
+  await 事务完成(写事务);
+  通知数据变化();
+  return 新记录列表.length;
+}
+
+/** 把 GET /posts/:id 的完整结果写回本地记录，后续导出和预览即可直接使用完整正文。 */
+export async function 保存完整内容(用户名: string, id: number, 数据: 完整帖子JSON): Promise<void> {
+  if (typeof 数据.raw !== "string") return;
+  const raw = 数据.raw;
+  await 修改帖子(用户名, [id], (记录) => ({
+    ...记录,
+    raw,
+    cooked: typeof 数据.cooked === "string" ? 数据.cooked : 记录.cooked,
+    topicId: Number(数据.topic_id) || 记录.topicId,
+    topicSlug: typeof 数据.topic_slug === "string" && 数据.topic_slug ? 数据.topic_slug : 记录.topicSlug,
+    postNumber: Number(数据.post_number) || 记录.postNumber,
+    recordType: 记录.recordType ?? (Number(数据.post_number) === 1 ? "话题" : "回帖"),
+    replyToPostNumber: 数据.reply_to_post_number ?? null,
+    fullFetchedAt: Date.now(),
+  }));
 }
 
 export async function 读取帖子(用户名: string, 状态?: 帖子状态): Promise<帖子记录[]> {
@@ -119,7 +172,14 @@ export async function 更新帖子状态(用户名: string, ids: number[], 状�
 export async function 更新帖子内容(
   用户名: string,
   id: number,
-  变更: { raw: string; cooked?: string; topicTitle?: string; status: 帖子状态; lastError?: string },
+  变更: {
+    raw: string;
+    cooked?: string;
+    topicTitle?: string;
+    status: 帖子状态;
+    lastError?: string;
+    清除计划?: boolean;
+  },
 ): Promise<void> {
   const db = await 获取数据库();
   const key = 帖子键(用户名, id);
@@ -134,6 +194,9 @@ export async function 更新帖子内容(
     topicTitle: 变更.topicTitle ?? 记录.topicTitle,
     status: 变更.status,
     lastError: 变更.lastError ?? "",
+    // raw 是刚提交或刚从论坛读取的完整正文。
+    fullFetchedAt: Date.now(),
+    editPlan: 变更.清除计划 ? undefined : 记录.editPlan,
     updatedAt: Date.now(),
   });
   await 事务完成(写事务);
