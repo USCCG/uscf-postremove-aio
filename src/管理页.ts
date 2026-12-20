@@ -295,10 +295,18 @@ export function 启动管理页(用户名: string): void {
     const 模型说明 = 设置.openaiModel.trim()
       ? `当前模型 <code>${转义HTML(设置.openaiModel)}</code>`
       : `<span class="error-text">尚未配置模型，请先在设置页填写 OpenAI 兼容接口</span>`;
+    const 编辑中 = 编辑器实例.运行中;
     return `${渲染计划编辑器()}
+    <article class="card editor-card run-card">
+      <h2>执行编辑</h2>
+      <p>编辑队列 ${队列.length} 条：<b>${有计划}</b> 条有编辑计划（来自 coding agent、LLM 或手动改写），${队列.length - 有计划} 条没有。</p>
+      <p class="muted">“执行编辑计划”只把计划中的新正文/标题提交到论坛，不运行脚本，也不需要勾选脚本确认；没有计划的帖子留在队列中不动。计划基于完整正文生成时，会先确认论坛上的内容在此之后没有被改过。可以先点“预览”核对差异。</p>
+      <div class="actions"><button class="edit" data-action="start-plan-edit" ${编辑中 || !有计划 ? "disabled" : ""}>执行 ${有计划} 条编辑计划</button><button data-action="preview-edit">预览</button><button data-action="preview-next" ${队列.length ? "" : "disabled"}>预览下一条</button><button data-action="stop-edit" ${编辑中 ? "" : "disabled"}>停止</button></div>
+      ${渲染编辑预览()}
+    </article>
     <article class="card editor-card">
-      <h2>批量编辑</h2>
-      <p>执行顺序：帖子有<b>编辑计划</b>时直接使用计划内容，并先确认论坛上的内容在计划生成后没有被改过；没有计划的字段才运行下面的脚本。队列 ${队列.length} 条，其中 ${有计划} 条已有计划。</p>
+      <h2>用脚本批量编辑</h2>
+      <p>处理整个编辑队列：帖子有编辑计划时仍优先使用计划，没有计划的字段运行下面的脚本。只想执行计划时不需要这里，用上方“执行编辑计划”。</p>
       <p class="warning">高级功能：脚本会在已登录论坛页面的权限下运行。不要粘贴来源不可信的脚本。返回字符串作为新内容，返回 null 表示保持原样。</p>
       <label class="script-label">正文脚本 <code>(orig_post_full_json, ctx) =&gt; string | null</code>：第一个参数是 GET /posts/:id 的完整帖子 JSON；ctx 含 record（本地记录）、plan、topic（仅话题首帖）、is_topic。</label>
       <textarea id="edit-script" data-draft class="code-editor" spellcheck="false">${转义HTML(草稿值("edit-script", 设置.editScript))}</textarea>
@@ -310,12 +318,12 @@ export function 启动管理页(用户名: string): void {
         <label>预览帖子 ID（留空为队列第一条）<input id="preview-id" type="text" inputmode="numeric" data-draft value="${转义HTML(草稿值("preview-id", ""))}"></label>
       </div>
       <label class="danger-confirm"><input id="edit-confirm" type="checkbox" ${已确认脚本 ? "checked" : ""}> 我确认已经阅读脚本，并允许它在论坛页面环境中执行</label>
-      <div class="actions"><button data-action="save-edit-script">保存脚本</button><button class="primary" data-action="preview-edit">预览</button><button data-action="preview-next" ${队列.length ? "" : "disabled"}>预览下一条</button><button class="edit" data-action="start-edit" ${编辑器实例.运行中 ? "disabled" : ""}>开始批量编辑</button><button data-action="stop-edit" ${编辑器实例.运行中 ? "" : "disabled"}>停止</button></div>
-      ${渲染编辑预览()}
+      <div class="actions"><button data-action="save-edit-script">保存脚本</button><button class="edit" data-action="start-edit" ${编辑中 ? "disabled" : ""}>用脚本编辑全部 ${队列.length} 条</button><button data-action="stop-edit" ${编辑中 ? "" : "disabled"}>停止</button></div>
+      <p class="muted">勾选上方确认后，“预览”也会运行脚本；不勾选时只预览编辑计划。</p>
     </article>
     <article class="card editor-card">
       <h2>用 LLM 生成编辑计划</h2>
-      <p>使用设置页的 OpenAI 兼容接口（${模型说明}），按“编辑要求”为编辑队列中的帖子逐条写出新正文/标题，保存为编辑计划；<b>不会直接修改论坛</b>。生成后可在下方逐条“查看/修改计划”或预览差异，再开始批量编辑。并发、限流和失败策略沿用设置页的远程审核配置。</p>
+      <p>使用设置页的 OpenAI 兼容接口（${模型说明}），按“编辑要求”为编辑队列中的帖子逐条写出新正文/标题，保存为编辑计划；<b>不会直接修改论坛</b>。生成后可在下方逐条“查看/修改计划”或预览差异，再点“执行编辑计划”。并发、限流和失败策略沿用设置页的远程审核配置。</p>
       <label class="script-label">编辑要求（同时写入 coding agent 提示词）</label>
       <textarea id="edit-instruction" class="criteria" data-setting="editInstruction" placeholder="例如：删除帖子中的具体城市、雇主名称和推荐链接，其余内容保持不变。">${转义HTML(设置.editInstruction)}</textarea>
       <label class="inline-check"><input id="llm-overwrite" type="checkbox" data-setting="llmOverwritePlans" data-rerender ${设置.llmOverwritePlans ? "checked" : ""}> 覆盖已有的编辑计划</label>
@@ -718,6 +726,10 @@ export function 启动管理页(用户名: string): void {
         return 运行编辑预览(false);
       case "preview-next":
         return 运行编辑预览(true);
+      case "start-plan-edit":
+        if (有任务冲突("删帖", "远程")) return;
+        void 编辑器实例.开始(null);
+        return;
       case "start-edit":
         if (!确认执行编辑脚本() || 有任务冲突("删帖", "远程")) return;
         try {
@@ -911,11 +923,12 @@ export function 启动管理页(用户名: string): void {
   }
 
   async function 运行编辑预览(下一条: boolean): Promise<void> {
-    if (!确认执行编辑脚本()) return;
+    // 没勾选脚本确认时只预览编辑计划，不运行任何脚本。
+    const 仅计划 = !已确认脚本;
     try {
-      const 脚本组 = 保存编辑脚本();
-      const 帖子 = await 选择预览帖子(下一条);
-      设置状态(`正在获取帖子 ${帖子.id} 的完整内容并运行预览……`);
+      const 脚本组 = 仅计划 ? null : 保存编辑脚本();
+      const 帖子 = await 选择预览帖子(下一条, 仅计划);
+      设置状态(`正在获取帖子 ${帖子.id} 的完整内容并${仅计划 ? "预览编辑计划" : "运行预览"}……`);
       const 结果 = await 预览编辑(帖子, 脚本组);
       编辑预览内容 = {
         id: 帖子.id,
@@ -927,7 +940,9 @@ export function 启动管理页(用户名: string): void {
         标题来源: 结果.标题来源,
       };
       const 没有变化 = 结果.原文 === 结果.新文 && 结果.原标题 === 结果.新标题;
-      运行状态 = 没有变化 ? `预览 #${帖子.id} 完成：结果与原内容相同。` : `预览 #${帖子.id} 完成，尚未修改论坛帖子。`;
+      运行状态 = 没有变化
+        ? `预览 #${帖子.id} 完成：结果与原内容相同${仅计划 && !计划有内容(帖子.editPlan) ? "（这条没有编辑计划；未勾选脚本确认，所以没有运行脚本）" : ""}。`
+        : `预览 #${帖子.id} 完成，尚未修改论坛帖子。`;
     } catch (错误) {
       编辑预览内容 = null;
       运行状态 = `预览失败：${提取错误(错误)}`;
@@ -935,8 +950,11 @@ export function 启动管理页(用户名: string): void {
     void 渲染();
   }
 
-  async function 选择预览帖子(下一条: boolean): Promise<帖子记录> {
-    const 队列 = await 读取帖子(用户名, "待编辑");
+  async function 选择预览帖子(下一条: boolean, 仅计划: boolean): Promise<帖子记录> {
+    const 全部 = await 读取帖子(用户名, "待编辑");
+    // 只预览计划时跳过没有计划的帖子，否则“预览下一条”会停在不会被修改的帖子上。
+    const 有计划 = 全部.filter((帖子) => 计划有内容(帖子.editPlan));
+    const 队列 = 仅计划 && 有计划.length ? 有计划 : 全部;
     if (下一条) {
       if (!队列.length) throw new Error("编辑队列为空。");
       const 当前位置 = 编辑预览内容 ? 队列.findIndex((帖子) => 帖子.id === 编辑预览内容!.id) : -1;

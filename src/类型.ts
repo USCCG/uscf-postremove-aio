@@ -179,7 +179,8 @@ export type 完整话题JSON = Record<string, unknown> & {
   tags?: unknown[];
 };
 
-export type 内容来源 = "计划" | "脚本";
+/** 原文：没有计划且不运行脚本，内容保持不变。 */
+export type 内容来源 = "计划" | "脚本" | "原文";
 
 export interface 编辑预览 {
   帖子: 帖子记录;

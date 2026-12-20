@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         USCardForum 帖子管理器
 // @namespace    https://www.uscardforum.com/
-// @version      1.1.1
+// @version      1.1.2
 // @description  统一获取、沉浸审核、LLM/Agent 辅助审核、批量编辑、删除、发帖拦截与新帖记录
 // @author       Codex
 // @match        *://www.uscardforum.com/*

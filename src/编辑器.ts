@@ -21,6 +21,9 @@ export interface 编辑脚本组 {
   标题脚本: string;
 }
 
+/** 为 null 时只执行编辑计划：不运行任何脚本，没有计划的字段保持原样。 */
+type 转换器组 = { 正文: 文本转换器<完整帖子JSON>; 标题: 文本转换器<完整话题JSON> } | null;
+
 interface 请求结果 {
   ok: boolean;
   status: number;
@@ -41,20 +44,29 @@ export class 编辑器 {
     return this.控制器 !== null;
   }
 
-  async 开始(脚本组: 编辑脚本组): Promise<void> {
+  /** 脚本组为 null 时只处理带编辑计划的帖子，不运行脚本。 */
+  async 开始(脚本组: 编辑脚本组 | null): Promise<void> {
     if (this.控制器) return;
-    const 正文转换器 = 编译编辑脚本<完整帖子JSON>(脚本组.正文脚本, "正文");
-    const 标题转换器 = 编译编辑脚本<完整话题JSON>(脚本组.标题脚本, "标题");
+    const 转换器 = 编译转换器组(脚本组);
+    const 名称 = 转换器 ? "批量编辑" : "执行编辑计划";
     this.控制器 = new AbortController();
     const 信号 = this.控制器.signal;
     try {
       while (!信号.aborted) {
         const 队列 = await 读取帖子(this.用户名, "待编辑");
-        if (!队列.length) return void this.更新状态("编辑队列已处理完。");
-        const 帖子 = 队列[0]!;
-        this.更新状态(`正在编辑${帖子.recordType ?? "帖子"} ${帖子.id}，队列剩余 ${队列.length} 条……`);
+        const 待处理 = 转换器 ? 队列 : 队列.filter((帖子) => 计划有内容(帖子.editPlan));
+        if (!待处理.length) {
+          const 剩余 = 队列.length;
+          return void this.更新状态(
+            转换器
+              ? "编辑队列已处理完。"
+              : `编辑计划已全部执行完${剩余 ? `；队列中还有 ${剩余} 条没有计划的帖子，未作修改` : ""}。`,
+          );
+        }
+        const 帖子 = 待处理[0]!;
+        this.更新状态(`正在${名称}：${帖子.recordType ?? "帖子"} ${帖子.id}，剩余 ${待处理.length} 条……`);
         try {
-          await this.处理帖子(帖子, 正文转换器, 标题转换器, 信号);
+          await this.处理帖子(帖子, 转换器, 信号);
           await 等待(读取设置().editDelayMs, 信号);
         } catch (错误) {
           if (信号.aborted || (错误 instanceof DOMException && 错误.name === "AbortError")) throw 错误;
@@ -71,8 +83,8 @@ export class 编辑器 {
     } catch (错误) {
       if (!信号.aborted) {
         const 消息 = 错误 instanceof Error ? 错误.message : String(错误);
-        this.更新状态(`批量编辑停止：${消息}`);
-        await 写日志(this.用户名, `批量编辑异常：${消息}`, undefined, "error");
+        this.更新状态(`${名称}停止：${消息}`);
+        await 写日志(this.用户名, `${名称}异常：${消息}`, undefined, "error");
       }
     } finally {
       this.控制器 = null;
@@ -84,13 +96,8 @@ export class 编辑器 {
     this.更新状态("已停止批量编辑。");
   }
 
-  private async 处理帖子(
-    帖子: 帖子记录,
-    正文转换器: 文本转换器<完整帖子JSON>,
-    标题转换器: 文本转换器<完整话题JSON>,
-    信号: AbortSignal,
-  ): Promise<void> {
-    const 预览 = await 生成编辑预览(帖子, 正文转换器, 标题转换器, 信号);
+  private async 处理帖子(帖子: 帖子记录, 转换器: 转换器组, 信号: AbortSignal): Promise<void> {
+    const 预览 = await 生成编辑预览(帖子, 转换器, 信号);
     const 正文有变化 = 预览.新文 !== 预览.原文;
     const 标题有变化 = 预览.新标题 !== undefined && 预览.新标题 !== 预览.原标题;
     let cooked: string | undefined;
@@ -130,13 +137,17 @@ export class 编辑器 {
   }
 }
 
-export async function 预览编辑(帖子: 帖子记录, 脚本组: 编辑脚本组, 信号?: AbortSignal): Promise<编辑预览> {
-  return 生成编辑预览(
-    帖子,
-    编译编辑脚本<完整帖子JSON>(脚本组.正文脚本, "正文"),
-    编译编辑脚本<完整话题JSON>(脚本组.标题脚本, "标题"),
-    信号,
-  );
+/** 脚本组为 null 时按“只执行编辑计划”预览，不运行脚本。 */
+export async function 预览编辑(帖子: 帖子记录, 脚本组: 编辑脚本组 | null, 信号?: AbortSignal): Promise<编辑预览> {
+  return 生成编辑预览(帖子, 编译转换器组(脚本组), 信号);
+}
+
+function 编译转换器组(脚本组: 编辑脚本组 | null): 转换器组 {
+  if (!脚本组) return null;
+  return {
+    正文: 编译编辑脚本<完整帖子JSON>(脚本组.正文脚本, "正文"),
+    标题: 编译编辑脚本<完整话题JSON>(脚本组.标题脚本, "标题"),
+  };
 }
 
 export function 编译编辑脚本<T extends Record<string, unknown>>(脚本文本: string, 用途 = "编辑"): 文本转换器<T> {
@@ -152,18 +163,14 @@ export function 编译编辑脚本<T extends Record<string, unknown>>(脚本文�
   return 候选 as 文本转换器<T>;
 }
 
-async function 生成编辑预览(
-  帖子: 帖子记录,
-  正文转换器: 文本转换器<完整帖子JSON>,
-  标题转换器: 文本转换器<完整话题JSON>,
-  信号?: AbortSignal,
-): Promise<编辑预览> {
+async function 生成编辑预览(帖子: 帖子记录, 转换器: 转换器组, 信号?: AbortSignal): Promise<编辑预览> {
   const 完整数据 = await 获取帖子JSON(帖子.id, 信号);
   const 原文 = typeof 完整数据.raw === "string" ? 完整数据.raw : "";
   const 计划 = 计划有内容(帖子.editPlan) ? 帖子.editPlan : undefined;
   const 是话题 = 帖子.recordType === "话题" || Number(完整数据.post_number) === 1;
   let 完整话题数据: 完整话题JSON | undefined;
-  if (是话题) {
+  // 只执行计划且没有标题计划时，不需要读取话题。
+  if (是话题 && (转换器 || 计划?.title !== undefined)) {
     const topicId = 话题编号(完整数据, 帖子.topicId);
     if (!topicId) throw new Error(`话题首帖 ${帖子.id} 缺少 topic_id。`);
     完整话题数据 = await 获取话题JSON(topicId, 信号);
@@ -183,9 +190,12 @@ async function 生成编辑预览(
       throw new Error("论坛上的正文在生成编辑计划后已被修改；为避免覆盖，已拒绝执行。请重新生成或手动更新计划。");
     新文 = 计划.raw;
     正文来源 = "计划";
-  } else {
-    新文 = await 运行转换器(正文转换器, 完整数据, 上下文(), "正文", 原文);
+  } else if (转换器) {
+    新文 = await 运行转换器(转换器.正文, 完整数据, 上下文(), "正文", 原文);
     正文来源 = "脚本";
+  } else {
+    新文 = 原文;
+    正文来源 = "原文";
   }
   if (!是话题 || !完整话题数据) return { 帖子, 完整数据, 原文, 新文, 正文来源 };
 
@@ -197,9 +207,12 @@ async function 生成编辑预览(
       throw new Error("论坛上的话题标题在生成编辑计划后已被修改；为避免覆盖，已拒绝执行。");
     新标题 = 计划.title;
     标题来源 = "计划";
-  } else {
-    新标题 = await 运行转换器(标题转换器, 完整话题数据, 上下文(), "标题", 原标题);
+  } else if (转换器) {
+    新标题 = await 运行转换器(转换器.标题, 完整话题数据, 上下文(), "标题", 原标题);
     标题来源 = "脚本";
+  } else {
+    新标题 = 原标题;
+    标题来源 = "原文";
   }
   return { 帖子, 完整数据, 原文, 新文, 正文来源, 完整话题数据, 原标题, 新标题, 标题来源 };
 }
