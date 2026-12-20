@@ -193,7 +193,7 @@ UTF-8 JSON，顶层字段：\`format\`（固定为 "${导出格式}"）、\`vers
 | topic_id / topic_title / category_id / tags | 所在话题的信息 |
 | post_number / reply_to_post_number | 楼层号和所回复的楼层 |
 | raw | 帖子 Markdown 原文 |
-| raw_complete | \`false\` 表示 raw 只是摘要，不能为它写 new_raw |
+| raw_complete | \`false\` 表示 raw 可能只是摘要；为它写的 new_raw 同样会整体替换论坛上的正文 |
 | existing_plan | 已有的编辑计划 \`{ new_raw, new_title }\`，可参考或覆盖；没有时为 null |
 
 ## 每条帖子的 action
@@ -222,7 +222,7 @@ queue=edit 的帖子：按编辑要求给出 edit 和新内容；确实不需要
 1. \`id\` 必须是输入中出现过的字符串，每个 id 最多出现一次；不处理的帖子可以省略（等同 ignore）。
 2. \`new_raw\` 是替换后的**完整**正文，不是 diff 或片段。除需要修改的部分外，换行、引用块、链接、图片、代码块、表情短代码、@提及等全部逐字保留。
 3. 不需要改正文时 \`new_raw\` 为 null，不需要改标题时 \`new_title\` 为 null；两者都不能是空字符串。
-4. \`raw_complete\` 为 false 的帖子不能给出 new_raw；type=post 的帖子不能给出 new_title。
+4. type=post 的帖子不能给出 new_title。
 5. \`reason\` 用一句中文说明依据，便于我复核；不要在 reason 里复述敏感信息。
 6. 不要修改输入文件，不要联网，不要编造帖子中没有的内容。
 

@@ -420,8 +420,8 @@ export function 启动管理页(用户名: string): void {
           <label>最多导出条数（0 为全部）<input id="export-limit" type="number" min="0" data-setting="exportLimit" value="${设置.exportLimit}"></label>
           <label>补全正文请求间隔（ms）<input id="export-delay" type="number" min="0" data-setting="fetchDelayMs" value="${设置.fetchDelayMs}"></label>
         </div>
-        <label class="inline-check"><input id="export-full" type="checkbox" data-setting="exportFetchFull" data-rerender ${设置.exportFetchFull ? "checked" : ""}> 导出前补全完整正文（推荐：同步得到的回帖只是摘要，agent 无法据此安全地改写）</label>
-        <p class="muted">将按${设置.reviewOrder}导出 ${候选.length} 条，其中 ${缺正文} 条本地只有摘要${缺正文 ? (设置.exportFetchFull ? "，导出前会逐条请求 /posts/:id 补全" : "；不补全时 agent 只能为它们作删除/保留决定") : ""}。</p>
+        <label class="inline-check"><input id="export-full" type="checkbox" data-setting="exportFetchFull" data-rerender ${设置.exportFetchFull ? "checked" : ""}> 导出前补全完整正文（推荐：同步得到的回帖只是摘要）</label>
+        <p class="muted">将按${设置.reviewOrder}导出 ${候选.length} 条，其中 ${缺正文} 条本地只有摘要${缺正文 ? (设置.exportFetchFull ? "，导出前会逐条请求 /posts/:id 补全" : "；不补全时 agent 看到的只是摘要，改写结果会整体替换论坛正文") : ""}。</p>
         <div class="actions"><button class="primary" data-action="start-export" ${导出中 || !候选.length ? "disabled" : ""}>导出并生成提示词</button><button data-action="stop-export" ${导出中 ? "" : "disabled"}>停止</button></div>
       </article>
       ${渲染标准卡片(设置)}

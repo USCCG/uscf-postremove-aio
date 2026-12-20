@@ -187,6 +187,7 @@ export async function 解析决定文件(
   const 记录表 = new Map((await 读取帖子(用户名)).map((帖子) => [帖子.id, 帖子]));
   const 允许状态 = 导入允许状态(选项.允许覆盖);
   const 已见 = new Set<number>();
+  let 摘要改写数 = 0;
   const 有效: 帖子决定[] = [];
 
   for (const [索引, 项] of 列表.entries()) {
@@ -246,12 +247,10 @@ export async function 解析决定文件(
         错误.push(`${标记}：new_raw 不能是空字符串；不需要修改请写 null。`);
         continue;
       }
-      // 只有摘要时写出的“完整正文”必然丢内容，绝不能接受。
-      if (!帖子.fullFetchedAt) {
-        错误.push(`${标记}：本地只有摘要而没有完整正文，不能接受 new_raw。请在导出时勾选补全完整正文。`);
-        continue;
+      if (新文 !== 帖子.raw) {
+        决定.newRaw = 新文;
+        if (!帖子.fullFetchedAt) 摘要改写数 += 1;
       }
-      if (新文 !== 帖子.raw) 决定.newRaw = 新文;
     }
     if (typeof 新标题 === "string") {
       const 是话题 = 帖子.recordType === "话题" || 帖子.postNumber === 1;
@@ -272,6 +271,8 @@ export async function 解析决定文件(
     (决定) => 决定.action === "edit" && 决定.newRaw === undefined && 决定.newTitle === undefined,
   ).length;
   if (无内容编辑) 警告.push(`${无内容编辑} 条 edit 没有附带新内容，导入后只移入编辑队列，执行时由编辑脚本处理。`);
+  if (摘要改写数)
+    警告.push(`${摘要改写数} 条 new_raw 对应的帖子本地只有摘要，执行编辑时会整体替换论坛正文，可先用预览核对差异。`);
 
   return {
     exportId,
